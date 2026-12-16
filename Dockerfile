@@ -5,5 +5,5 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY main.py profanity.txt ./
+COPY main.py profanity.txt profanity_en.txt ./
 CMD ["python", "main.py"]

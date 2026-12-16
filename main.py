@@ -33,6 +33,9 @@ if not API_HASH:
 SESSION_NAME = os.getenv("TG_SESSION_NAME", "stop_cussing").strip() or "stop_cussing"
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 WORDS_FILE = Path(os.getenv("PROFANITY_FILE", str(BASE_DIR / "profanity.txt")))
+ENGLISH_WORDS_FILE = Path(
+    os.getenv("PROFANITY_EN_FILE", str(BASE_DIR / "profanity_en.txt"))
+)
 
 logging.basicConfig(
     level=getattr(logging, LOG_LEVEL, logging.INFO),
@@ -55,7 +58,7 @@ def load_patterns(path: Path) -> list[re.Pattern[str]]:
     return [re.compile(rf"(?<!\w)(?:{re.escape(word)})(?!\w)", re.IGNORECASE) for word in words]
 
 
-PATTERNS = load_patterns(WORDS_FILE)
+PATTERNS = load_patterns(WORDS_FILE) + load_patterns(ENGLISH_WORDS_FILE)
 client = TelegramClient(str(BASE_DIR / SESSION_NAME), API_ID, API_HASH)
 
 

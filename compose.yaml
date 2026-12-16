@@ -7,5 +7,6 @@ services:
     volumes:
       - ./data:/data
       - ./profanity.txt:/app/profanity.txt:ro
+      - ./profanity_en.txt:/app/profanity_en.txt:ro
     environment:
       TG_SESSION_NAME: /data/stop_cussing
