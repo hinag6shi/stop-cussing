@@ -43,6 +43,7 @@ SESSION_DIR = Path(os.getenv("TG_SESSION_DIR", str(BASE_DIR)))
 if not SESSION_DIR.is_absolute():
     SESSION_DIR = BASE_DIR / SESSION_DIR
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+PROFANITY_REPLACEMENT = os.getenv("PROFANITY_REPLACEMENT", "МЯУ")
 configured_word_files = os.getenv("PROFANITY_FILES", "").strip()
 if configured_word_files:
     WORD_FILES = [Path(name.strip()) for name in configured_word_files.split(",") if name.strip()]
@@ -61,28 +62,36 @@ logging.basicConfig(
 log = logging.getLogger("stop_cussing")
 
 
-def load_patterns(path: Path) -> list[re.Pattern[str]]:
+def load_words(path: Path) -> list[str]:
     if not path.is_file():
         raise RuntimeError(f"Файл словаря не найден: {path}")
-    words = [
+    return [
         line.strip()
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
-    # Longest first avoids partial matches when entries overlap. Word boundaries
-    # keep entries such as "хуй" from matching inside unrelated words.
-    words.sort(key=len, reverse=True)
-    return [re.compile(rf"(?<!\w)(?:{re.escape(word)})(?!\w)", re.IGNORECASE) for word in words]
 
 
-PATTERNS: list[re.Pattern[str]] = []
+WORDS: set[str] = set()
 loaded_files: set[Path] = set()
 for word_file in WORD_FILES:
     resolved_file = word_file.resolve()
     if resolved_file in loaded_files:
         continue
     loaded_files.add(resolved_file)
-    PATTERNS.extend(load_patterns(resolved_file))
+    WORDS.update(word.casefold() for word in load_words(resolved_file))
+
+# One combined expression keeps message processing fast even with large lists.
+# Longest-first ensures a specific phrase wins over one of its shorter entries.
+SORTED_WORDS = sorted(WORDS, key=len, reverse=True)
+PROFANITY_PATTERN = (
+    re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(word) for word in SORTED_WORDS) + r")(?!\w)",
+        re.IGNORECASE,
+    )
+    if SORTED_WORDS
+    else None
+)
 
 
 def attach_message_handler(client: TelegramClient, account_id: int, account_label: str) -> None:
@@ -101,14 +110,10 @@ def attach_message_handler(client: TelegramClient, account_id: int, account_labe
             message.id,
             len(text or ""),
         )
-        if not text or not PATTERNS:
+        if not text or PROFANITY_PATTERN is None:
             return
 
-        cleaned = text
-        replacements = 0
-        for pattern in PATTERNS:
-            cleaned, count = pattern.subn("МЯУ", cleaned)
-            replacements += count
+        cleaned, replacements = PROFANITY_PATTERN.subn(lambda _: PROFANITY_REPLACEMENT, text)
         if cleaned == text:
             return
 
@@ -150,7 +155,7 @@ async def main() -> None:
                 "User-bot запущен для аккаунта %s (сессия %s); загружено слов: %s из %s файлов",
                 getattr(me, "username", None) or me.id,
                 session_name,
-                len(PATTERNS),
+                len(WORDS),
                 len(loaded_files),
             )
 
