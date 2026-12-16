@@ -32,10 +32,16 @@ if not API_HASH:
     raise RuntimeError("Не задана переменная TG_API_HASH.")
 SESSION_NAME = os.getenv("TG_SESSION_NAME", "stop_cussing").strip() or "stop_cussing"
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
-WORDS_FILE = Path(os.getenv("PROFANITY_FILE", str(BASE_DIR / "profanity.txt")))
-ENGLISH_WORDS_FILE = Path(
-    os.getenv("PROFANITY_EN_FILE", str(BASE_DIR / "profanity_en.txt"))
-)
+configured_word_files = os.getenv("PROFANITY_FILES", "").strip()
+if configured_word_files:
+    WORD_FILES = [Path(name.strip()) for name in configured_word_files.split(",") if name.strip()]
+else:
+    # Keep compatibility with the earlier one-Russian/one-English settings.
+    WORD_FILES = [
+        Path(os.getenv("PROFANITY_FILE", str(BASE_DIR / "profanity.txt"))),
+        Path(os.getenv("PROFANITY_EN_FILE", str(BASE_DIR / "profanity_en.txt"))),
+    ]
+WORD_FILES = [path if path.is_absolute() else BASE_DIR / path for path in WORD_FILES]
 
 logging.basicConfig(
     level=getattr(logging, LOG_LEVEL, logging.INFO),
@@ -58,7 +64,14 @@ def load_patterns(path: Path) -> list[re.Pattern[str]]:
     return [re.compile(rf"(?<!\w)(?:{re.escape(word)})(?!\w)", re.IGNORECASE) for word in words]
 
 
-PATTERNS = load_patterns(WORDS_FILE) + load_patterns(ENGLISH_WORDS_FILE)
+PATTERNS: list[re.Pattern[str]] = []
+loaded_files: set[Path] = set()
+for word_file in WORD_FILES:
+    resolved_file = word_file.resolve()
+    if resolved_file in loaded_files:
+        continue
+    loaded_files.add(resolved_file)
+    PATTERNS.extend(load_patterns(resolved_file))
 client = TelegramClient(str(BASE_DIR / SESSION_NAME), API_ID, API_HASH)
 ME_ID: int | None = None
 
@@ -103,9 +116,10 @@ async def main() -> None:
     me = await client.get_me()
     ME_ID = me.id
     log.info(
-        "User-bot запущен для аккаунта %s; загружено слов: %s",
+        "User-bot запущен для аккаунта %s; загружено слов: %s из %s файлов",
         getattr(me, "username", None) or me.id,
         len(PATTERNS),
+        len(loaded_files),
     )
     await client.run_until_disconnected()
 
