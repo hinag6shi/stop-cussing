@@ -1,0 +1,11 @@
+services:
+  bot:
+    build: .
+    container_name: stop-cussing
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
+      - ./profanity.txt:/app/profanity.txt:ro
+    environment:
+      TG_SESSION_NAME: /data/stop_cussing
