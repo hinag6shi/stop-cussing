@@ -60,21 +60,32 @@ def load_patterns(path: Path) -> list[re.Pattern[str]]:
 
 PATTERNS = load_patterns(WORDS_FILE) + load_patterns(ENGLISH_WORDS_FILE)
 client = TelegramClient(str(BASE_DIR / SESSION_NAME), API_ID, API_HASH)
+ME_ID: int | None = None
 
 
-@client.on(events.NewMessage(outgoing=True))
+@client.on(events.NewMessage())
 async def replace_profanity(event: events.NewMessage.Event) -> None:
     message = event.message
+    # Telegram marks Saved Messages as incoming in some update shapes. Accept
+    # messages in our own chat too, while ignoring all other incoming messages.
+    is_saved_message = ME_ID is not None and message.chat_id == ME_ID and message.sender_id == ME_ID
+    if not message.out and not is_saved_message:
+        return
+
     text = message.message
+    log.info("Получено исходящее сообщение id=%s, длина=%s", message.id, len(text or ""))
     if not text or not PATTERNS:
         return
 
     cleaned = text
+    replacements = 0
     for pattern in PATTERNS:
-        cleaned = pattern.sub("МЯУ", cleaned)
+        cleaned, count = pattern.subn("МЯУ", cleaned)
+        replacements += count
     if cleaned == text:
         return
 
+    log.info("Найдено совпадений: %s; редактирую сообщение id=%s", replacements, message.id)
     try:
         await message.edit(cleaned)
         log.info("Отредактировано исходящее сообщение %s", message.id)
@@ -87,9 +98,15 @@ async def replace_profanity(event: events.NewMessage.Event) -> None:
 
 
 async def main() -> None:
+    global ME_ID
     await client.start()
     me = await client.get_me()
-    log.info("User-bot запущен для аккаунта %s", getattr(me, "username", None) or me.id)
+    ME_ID = me.id
+    log.info(
+        "User-bot запущен для аккаунта %s; загружено слов: %s",
+        getattr(me, "username", None) or me.id,
+        len(PATTERNS),
+    )
     await client.run_until_disconnected()
 
 
