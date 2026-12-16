@@ -9,4 +9,4 @@ services:
       - ./profanity.txt:/app/profanity.txt:ro
       - ./profanity_en.txt:/app/profanity_en.txt:ro
     environment:
-      TG_SESSION_NAME: /data/stop_cussing
+      TG_SESSION_DIR: /data

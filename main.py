@@ -31,6 +31,17 @@ API_HASH = os.getenv("TG_API_HASH", "").strip()
 if not API_HASH:
     raise RuntimeError("Не задана переменная TG_API_HASH.")
 SESSION_NAME = os.getenv("TG_SESSION_NAME", "stop_cussing").strip() or "stop_cussing"
+configured_sessions = os.getenv("TG_SESSION_NAMES", "").strip()
+SESSION_NAMES = (
+    [name.strip() for name in configured_sessions.split(",") if name.strip()]
+    if configured_sessions
+    else [SESSION_NAME]
+)
+if len(set(SESSION_NAMES)) != len(SESSION_NAMES):
+    raise RuntimeError("В TG_SESSION_NAMES указаны повторяющиеся имена сессий.")
+SESSION_DIR = Path(os.getenv("TG_SESSION_DIR", str(BASE_DIR)))
+if not SESSION_DIR.is_absolute():
+    SESSION_DIR = BASE_DIR / SESSION_DIR
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 configured_word_files = os.getenv("PROFANITY_FILES", "").strip()
 if configured_word_files:
@@ -72,56 +83,81 @@ for word_file in WORD_FILES:
         continue
     loaded_files.add(resolved_file)
     PATTERNS.extend(load_patterns(resolved_file))
-client = TelegramClient(str(BASE_DIR / SESSION_NAME), API_ID, API_HASH)
-ME_ID: int | None = None
 
 
-@client.on(events.NewMessage())
-async def replace_profanity(event: events.NewMessage.Event) -> None:
-    message = event.message
-    # Telegram marks Saved Messages as incoming in some update shapes. Accept
-    # messages in our own chat too, while ignoring all other incoming messages.
-    is_saved_message = ME_ID is not None and message.chat_id == ME_ID and message.sender_id == ME_ID
-    if not message.out and not is_saved_message:
-        return
+def attach_message_handler(client: TelegramClient, account_id: int, account_label: str) -> None:
+    @client.on(events.NewMessage())
+    async def replace_profanity(event: events.NewMessage.Event) -> None:
+        message = event.message
+        # Telegram marks Saved Messages as incoming in some update shapes.
+        is_saved_message = message.chat_id == account_id and message.sender_id == account_id
+        if not message.out and not is_saved_message:
+            return
 
-    text = message.message
-    log.info("Получено исходящее сообщение id=%s, длина=%s", message.id, len(text or ""))
-    if not text or not PATTERNS:
-        return
+        text = message.message
+        log.info(
+            "Аккаунт %s: получено исходящее сообщение id=%s, длина=%s",
+            account_label,
+            message.id,
+            len(text or ""),
+        )
+        if not text or not PATTERNS:
+            return
 
-    cleaned = text
-    replacements = 0
-    for pattern in PATTERNS:
-        cleaned, count = pattern.subn("МЯУ", cleaned)
-        replacements += count
-    if cleaned == text:
-        return
+        cleaned = text
+        replacements = 0
+        for pattern in PATTERNS:
+            cleaned, count = pattern.subn("МЯУ", cleaned)
+            replacements += count
+        if cleaned == text:
+            return
 
-    log.info("Найдено совпадений: %s; редактирую сообщение id=%s", replacements, message.id)
-    try:
-        await message.edit(cleaned)
-        log.info("Отредактировано исходящее сообщение %s", message.id)
-    except MessageNotModifiedError:
-        pass
-    except FloodWaitError as exc:
-        log.warning("Telegram попросил подождать %s секунд перед редактированием", exc.seconds)
-    except Exception:
-        log.exception("Не удалось отредактировать сообщение %s", message.id)
+        log.info(
+            "Аккаунт %s: найдено совпадений %s; редактирую сообщение id=%s",
+            account_label,
+            replacements,
+            message.id,
+        )
+        try:
+            await message.edit(cleaned)
+            log.info("Аккаунт %s: сообщение %s отредактировано", account_label, message.id)
+        except MessageNotModifiedError:
+            pass
+        except FloodWaitError as exc:
+            log.warning(
+                "Аккаунт %s: Telegram попросил подождать %s секунд перед редактированием",
+                account_label,
+                exc.seconds,
+            )
+        except Exception:
+            log.exception("Аккаунт %s: не удалось отредактировать сообщение %s", account_label, message.id)
 
 
 async def main() -> None:
-    global ME_ID
-    await client.start()
-    me = await client.get_me()
-    ME_ID = me.id
-    log.info(
-        "User-bot запущен для аккаунта %s; загружено слов: %s из %s файлов",
-        getattr(me, "username", None) or me.id,
-        len(PATTERNS),
-        len(loaded_files),
-    )
-    await client.run_until_disconnected()
+    SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    clients: list[TelegramClient] = []
+    try:
+        for session_name in SESSION_NAMES:
+            session_path = Path(session_name)
+            if not session_path.is_absolute():
+                session_path = SESSION_DIR / session_path
+            client = TelegramClient(str(session_path), API_ID, API_HASH)
+            clients.append(client)
+            await client.start()
+            me = await client.get_me()
+            attach_message_handler(client, me.id, getattr(me, "username", None) or str(me.id))
+            log.info(
+                "User-bot запущен для аккаунта %s (сессия %s); загружено слов: %s из %s файлов",
+                getattr(me, "username", None) or me.id,
+                session_name,
+                len(PATTERNS),
+                len(loaded_files),
+            )
+
+        log.info("Активных аккаунтов: %s", len(clients))
+        await asyncio.gather(*(client.run_until_disconnected() for client in clients))
+    finally:
+        await asyncio.gather(*(client.disconnect() for client in clients), return_exceptions=True)
 
 
 if __name__ == "__main__":
